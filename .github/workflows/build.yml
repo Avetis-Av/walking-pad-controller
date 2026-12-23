@@ -1,0 +1,26 @@
+name: Build app
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ["WalkingPad/**", "WalkingPad.xcodeproj/**", ".github/workflows/build.yml"]
+permissions:
+  contents: write
+jobs:
+  ipa:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build without signing
+        run: xcodebuild -project WalkingPad.xcodeproj -target WalkingPad -configuration Release -sdk iphoneos CODE_SIGNING_ALLOWED=NO SYMROOT="$PWD/build"
+      - name: Package
+        run: |
+          mkdir Payload
+          cp -R build/Release-iphoneos/WalkingPad.app Payload/
+          zip -qr WalkingPad.ipa Payload
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view v1.0 || gh release create v1.0 --title "Walking Pad 1.0" --notes "Unsigned app file. Install it with AltStore or Sideloadly. See the README."
+          gh release upload v1.0 WalkingPad.ipa --clobber
