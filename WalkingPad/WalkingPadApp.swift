@@ -15,6 +15,7 @@ final class Treadmill: NSObject, ObservableObject {
     static let kmPerMile = 1.609344
     static let capKmh = 4.0 * kmPerMile   // Never ask for more than 4 mph.
 
+    @Published var details: [String] = []
     @Published var status = "Starting Bluetooth…"
     @Published var warning: String?
     @Published var found: [CBPeripheral] = []
@@ -30,6 +31,10 @@ final class Treadmill: NSObject, ObservableObject {
     private var waitingFor: UInt8?
     private var ticket = 0
     private var stopRetried = false
+    private var writeType: CBCharacteristicWriteType = .withResponse
+    private var lastBytes: [UInt8] = []
+    private var sendError: String?
+    private var startTry = 0              // 0 when no start is in progress.
 
     var moving: Bool { (kmh ?? 0) > 0 }
 
@@ -41,12 +46,41 @@ final class Treadmill: NSObject, ObservableObject {
     // MARK: Buttons
 
     func start() {
+        guard startTry == 0 else { return }
         warning = nil
+        startTry = 1
         send([0x00])
         send([0x07])
     }
 
+    // Some treadmills want a reset, or a speed, before they accept Start.
+    private func startRefused(_ code: UInt8) {
+        guard !moving else { startTry = 0; return }
+        startTry += 1
+        switch startTry {
+        case 2:
+            [[0x01], [0x00], [0x07]].forEach { queue.append($0) }
+        case 3:
+            let n = UInt16((minKmh * 100).rounded())
+            [[0x00], [0x02, UInt8(n & 0xFF), UInt8(n >> 8)], [0x07]].forEach { queue.append($0) }
+        default:
+            startTry = 0
+            warning = code == 255
+                ? "Couldn't send Start: \(sendError ?? "unknown Bluetooth error")"
+                : "The treadmill refused to start (code \(code)). Check that the bar is down and the panel doesn't show E07."
+        }
+    }
+
+    func note(_ text: String) {
+        print("PAD", text)
+        details.append("\(Date().formatted(date: .omitted, time: .standard))  \(text)")
+        if details.count > 200 { details.removeFirst() }
+    }
+
+    private func hex(_ b: [UInt8]) -> String { b.map { String(format: "%02X", $0) }.joined(separator: " ") }
+
     func stop() {
+        startTry = 0
         stopRetried = false
         sendStop()
     }
@@ -106,17 +140,23 @@ final class Treadmill: NSObject, ObservableObject {
         ticket += 1
         let mine = ticket
         waitingFor = bytes[0]
-        d.writeValue(Data(bytes), for: c, type: .withResponse)
+        lastBytes = bytes
+        sendError = nil
+        note("Sent \(hex(bytes)) \(writeType == .withResponse ? "with" : "without") response")
+        d.writeValue(Data(bytes), for: c, type: writeType)
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
             guard let self, self.ticket == mine, self.waitingFor == bytes[0] else { return }
-            self.finished(bytes[0], result: nil)
+            self.finished(bytes[0], result: self.sendError == nil ? nil : 255)
         }
     }
 
     private func finished(_ op: UInt8, result: UInt8?) {
         guard waitingFor == op else { return }
         waitingFor = nil
-        if op == 0x08 {
+        if result == nil { note("No reply") }
+        if op == 0x07, startTry > 0 {
+            if let r = result, r != 1 { startRefused(r) } else { startTry = 0 }
+        } else if op == 0x08 {
             if result == 1 {
                 warning = nil
             } else if kmh != 0 {
@@ -124,11 +164,7 @@ final class Treadmill: NSObject, ObservableObject {
             }
         } else if let r = result, r != 1 {
             if op == 0x02 { target = nil }
-            if op != 0x00 {
-                warning = op == 0x07
-                    ? "The treadmill refused to start (code \(r)). Is the bar folded down?"
-                    : "The treadmill refused that speed (code \(r))."
-            }
+            if op == 0x02, startTry == 0 { warning = "The treadmill refused that speed (code \(r))." }
         }
         next()
     }
@@ -155,7 +191,7 @@ final class Treadmill: NSObject, ObservableObject {
 
     private func reset() {
         control = nil; device = nil; ready = false; kmh = nil; target = nil
-        queue = []; waitingFor = nil
+        queue = []; waitingFor = nil; startTry = 0
     }
 }
 
@@ -204,15 +240,22 @@ extension Treadmill: CBPeripheralDelegate {
             forget()
             return
         }
-        p.discoverCharacteristics([Self.dataID, Self.rangeID, Self.controlID], for: s)
+        note("Services: " + (p.services ?? []).map { $0.uuid.uuidString }.joined(separator: ", "))
+        p.discoverCharacteristics(nil, for: s)
     }
 
     func peripheral(_ p: CBPeripheral, didDiscoverCharacteristicsFor s: CBService, error: Error?) {
+        note("Features: " + (s.characteristics ?? []).map { $0.uuid.uuidString }.joined(separator: ", "))
         for c in s.characteristics ?? [] {
             switch c.uuid {
             case Self.dataID: p.setNotifyValue(true, for: c)
-            case Self.rangeID: p.readValue(for: c)
-            case Self.controlID: control = c; p.setNotifyValue(true, for: c)
+            case Self.rangeID, CBUUID(string: "2ACC"): p.readValue(for: c)
+            case CBUUID(string: "2ADA"), CBUUID(string: "2AD3"): p.setNotifyValue(true, for: c)
+            case Self.controlID:
+                control = c
+                writeType = c.properties.contains(.write) ? .withResponse : .withoutResponse
+                note("Control properties \(c.properties.rawValue)")
+                p.setNotifyValue(true, for: c)
             default: break
             }
         }
@@ -232,15 +275,27 @@ extension Treadmill: CBPeripheralDelegate {
     }
 
     func peripheral(_ p: CBPeripheral, didWriteValueFor c: CBCharacteristic, error: Error?) {
-        if error != nil, let op = waitingFor { finished(op, result: 4) }
+        guard let error, c.uuid == Self.controlID, waitingFor != nil else { return }
+        note("Send failed: \(error)")
+        if writeType == .withResponse, c.properties.contains(.writeWithoutResponse) {
+            writeType = .withoutResponse
+            write(lastBytes)
+        } else {
+            // Some treadmills report an error but still answer, so wait for the timeout.
+            sendError = error.localizedDescription
+        }
     }
 
     func peripheral(_ p: CBPeripheral, didUpdateValueFor c: CBCharacteristic, error: Error?) {
         guard let d = c.value.map({ [UInt8]($0) }) else { return }
         func u16(_ i: Int) -> Double { Double(UInt16(d[i]) | UInt16(d[i + 1]) << 8) / 100 }
+        if c.uuid != Self.dataID { note("\(c.uuid.uuidString) says \(hex(d))") }
         switch c.uuid {
         case Self.dataID where d.count >= 4 && d[0] & 1 == 0:
+            let old = kmh
             kmh = u16(2)
+            if old != kmh { note("Speed \(u16(2)) km/h") }
+            if moving && old == 0 { warning = nil }
             if kmh == 0 { target = nil }
         case Self.rangeID where d.count >= 6 && u16(2) > u16(0):
             minKmh = max(u16(0), 0.1); maxKmh = u16(2); stepKmh = max(u16(4), 0.01)
@@ -253,6 +308,7 @@ extension Treadmill: CBPeripheralDelegate {
 
 struct ContentView: View {
     @StateObject private var pad = Treadmill()
+    @State private var showDetails = false
 
     private func mph(_ k: Double?) -> String {
         k.map { String(format: "%.1f", $0 / Treadmill.kmPerMile) } ?? "–"
@@ -266,9 +322,16 @@ struct ContentView: View {
                     .background(Color.red, in: RoundedRectangle(cornerRadius: 12))
             }
             if pad.ready { controls } else { picker }
+            Button("Details") { showDetails = true }.font(.footnote)
         }
         .padding()
         .preferredColorScheme(.dark)
+        .sheet(isPresented: $showDetails) {
+            ScrollView {
+                Text(pad.details.joined(separator: "\n")).font(.footnote.monospaced())
+                    .textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading).padding()
+            }
+        }
         .onAppear { UIApplication.shared.isIdleTimerDisabled = true }
     }
 
@@ -289,7 +352,7 @@ struct ContentView: View {
     private var controls: some View {
         VStack(spacing: 20) {
             Spacer()
-            Text(mph(pad.kmh)).font(.system(size: 110, weight: .bold)).monospacedDigit()
+            Text(mph(pad.kmh)).font(.system(size: 84, weight: .bold)).monospacedDigit()
             Text(pad.target == nil ? "mph" : "mph, going to \(mph(pad.target))").foregroundStyle(.secondary)
             HStack(spacing: 16) {
                 speedButton("minus", "Slower", -0.2)
@@ -298,11 +361,11 @@ struct ContentView: View {
             .disabled(pad.kmh == 0)
             Spacer()
             Button { pad.start() } label: {
-                Text("Start").font(.title.bold()).frame(maxWidth: .infinity, minHeight: 64)
+                Text("Start").font(.title.bold()).frame(maxWidth: .infinity, minHeight: 52)
             }
             .buttonStyle(.borderedProminent).tint(.green).disabled(pad.moving)
             Button { pad.stop() } label: {
-                Text("STOP").font(.largeTitle.bold()).frame(maxWidth: .infinity, minHeight: 100)
+                Text("STOP").font(.largeTitle.bold()).frame(maxWidth: .infinity, minHeight: 84)
             }
             .buttonStyle(.borderedProminent).tint(.red)
             Button("Use a different treadmill") { pad.forget() }.font(.footnote).disabled(pad.moving)
@@ -311,7 +374,7 @@ struct ContentView: View {
 
     private func speedButton(_ icon: String, _ label: String, _ by: Double) -> some View {
         Button { pad.change(byMph: by) } label: {
-            Image(systemName: icon).font(.largeTitle.bold()).frame(maxWidth: .infinity, minHeight: 90)
+            Image(systemName: icon).font(.largeTitle.bold()).frame(maxWidth: .infinity, minHeight: 64)
         }
         .buttonStyle(.bordered).accessibilityLabel(label)
     }
