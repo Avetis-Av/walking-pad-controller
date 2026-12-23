@@ -1,9 +1,6 @@
 name: Build app
 on:
   workflow_dispatch:
-  push:
-    branches: [main]
-    paths: ["WalkingPad/**", "WalkingPad.xcodeproj/**", ".github/workflows/build.yml"]
 permissions:
   contents: write
 jobs:
@@ -22,5 +19,5 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release view v1.0 || gh release create v1.0 --title "Walking Pad 1.0" --notes "Unsigned app file. Install it with AltStore or Sideloadly. See the README."
-          gh release upload v1.0 WalkingPad.ipa --clobber
+          gh release view v1.1 || gh release create v1.1 --title "Walking Pad 1.1" --notes "Adds the Dynamic Island and Lock Screen display. Unsigned app file. Install it with AltStore or Sideloadly. See the README."
+          gh release upload v1.1 WalkingPad.ipa --clobber
