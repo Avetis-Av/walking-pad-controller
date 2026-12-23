@@ -1,3 +1,4 @@
+import ActivityKit
 import SwiftUI
 import CoreBluetooth
 
@@ -34,13 +35,56 @@ final class Treadmill: NSObject, ObservableObject {
     private var writeType: CBCharacteristicWriteType = .withResponse
     private var lastBytes: [UInt8] = []
     private var sendError: String?
+    private var island: Activity<PadActivity>?
+    private var islandAt = Date.distantPast
+    private var islandMph = 0.0
+    private var movingSince: Date?
     private var startTry = 0              // 0 when no start is in progress.
 
     var moving: Bool { (kmh ?? 0) > 0 }
 
     override init() {
         super.init()
+        // Clear anything left over from a session that ended while the app was closed.
+        let old = Activity<PadActivity>.activities
+        Task { for a in old { await a.end(nil, dismissalPolicy: .immediate) } }
         central = CBCentralManager(delegate: self, queue: .main)
+    }
+
+    // MARK: Dynamic Island and Lock Screen
+
+    private func updateIsland() {
+        guard let kmh, kmh > 0 else {
+            movingSince = nil
+            guard let a = island else { return }
+            island = nil
+            Task { @MainActor in await a.end(nil, dismissalPolicy: .immediate) }
+            return
+        }
+        let began = movingSince ?? Date()
+        movingSince = began
+        let mph = kmh / Self.kmPerMile
+        // Refresh on a new speed, and often enough that iOS doesn't mark it as out of date.
+        guard island == nil || mph != islandMph || Date().timeIntervalSince(islandAt) > 8 else { return }
+        let content = ActivityContent(state: PadActivity.ContentState(mph: mph, startedAt: began),
+                                      staleDate: Date().addingTimeInterval(20))
+        if let a = island {
+            Task { @MainActor in await a.update(content) }
+        } else {
+            // iOS only allows this while the app is open on screen.
+            guard UIApplication.shared.applicationState == .active else { return }
+            do { island = try Activity.request(attributes: PadActivity(), content: content) }
+            catch { note("Dynamic Island: \(error.localizedDescription)"); islandAt = Date(); return }
+        }
+        islandMph = mph
+        islandAt = Date()
+    }
+
+    private func islandLost() {
+        guard let a = island else { return }
+        let state = PadActivity.ContentState(mph: 0, startedAt: movingSince ?? Date(), lost: true)
+        Task { @MainActor in await a.update(ActivityContent(state: state, staleDate: nil)) }
+        islandAt = .distantPast
     }
 
     // MARK: Buttons
@@ -226,6 +270,7 @@ extension Treadmill: CBCentralManagerDelegate {
     func centralManager(_ c: CBCentralManager, didDisconnectPeripheral p: CBPeripheral, error: Error?) {
         guard device?.identifier == p.identifier else { return }
         let wasMoving = moving
+        if wasMoving { islandLost() }
         reset()
         if wasMoving { warning = "Connection lost. The belt may still be moving. Step off and switch it off at the power." }
         scan()
@@ -297,6 +342,7 @@ extension Treadmill: CBPeripheralDelegate {
             if old != kmh { note("Speed \(u16(2)) km/h") }
             if moving && old == 0 { warning = nil }
             if kmh == 0 { target = nil }
+            updateIsland()
         case Self.rangeID where d.count >= 6 && u16(2) > u16(0):
             minKmh = max(u16(0), 0.1); maxKmh = u16(2); stepKmh = max(u16(4), 0.01)
         case Self.controlID where d.count >= 3 && d[0] == 0x80:
