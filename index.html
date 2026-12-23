@@ -1,0 +1,292 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Walking pad</title>
+<style>
+:root { color-scheme: dark; --bg:#101512; --card:#1b231e; --ink:#eef4ef; --dim:#a3b1a7; --go:#4cc26a; --stop:#e5383b; --line:#37433b; }
+* { box-sizing: border-box; }
+body { margin:0; background:var(--bg); color:var(--ink); font:17px/1.4 system-ui, sans-serif; touch-action:manipulation; }
+main { max-width:460px; margin:auto; padding:20px 16px 190px; }
+h1 { font-size:20px; margin:0 0 4px; }
+#status { color:var(--dim); margin:0 0 16px; }
+#alert { background:var(--stop); color:#fff; padding:14px; border-radius:10px; font-weight:600; margin-bottom:16px; }
+[hidden] { display:none !important; }
+button, select { font:inherit; font-weight:600; min-height:52px; border-radius:10px; border:1px solid var(--line); background:var(--card); color:var(--ink); padding:0 16px; }
+button:disabled { opacity:.4; }
+.wide { width:100%; }
+.go { background:var(--go); color:#08210f; border-color:var(--go); }
+#speed { font-size:88px; line-height:1; font-weight:700; font-variant-numeric:tabular-nums; text-align:center; margin-top:16px; }
+.unit { text-align:center; color:var(--dim); margin-bottom:16px; }
+.row { display:grid; grid-template-columns:1fr 1fr; gap:12px; margin-bottom:16px; }
+.row button { font-size:20px; min-height:68px; }
+dl { display:grid; grid-template-columns:repeat(3,1fr); gap:12px; margin:0 0 16px; }
+dt { color:var(--dim); font-size:14px; } dd { margin:0; font-size:22px; font-variant-numeric:tabular-nums; }
+label { display:flex; justify-content:space-between; align-items:center; margin-bottom:16px; }
+pre { white-space:pre-wrap; word-break:break-word; font-size:12px; color:var(--dim); user-select:text; -webkit-user-select:text; }
+.link { background:none; border:0; color:var(--dim); text-decoration:underline; }
+footer { position:fixed; left:0; right:0; bottom:0; padding:12px 16px calc(12px + env(safe-area-inset-bottom)); background:var(--bg); border-top:1px solid var(--line); }
+footer div { max-width:460px; margin:auto; }
+#stop { width:100%; min-height:88px; font-size:30px; background:var(--stop); border-color:var(--stop); color:#fff; }
+footer p { margin:8px 0 0; font-size:13px; color:var(--dim); text-align:center; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Walking pad</h1>
+  <p id="status" role="status">Not connected</p>
+  <div id="alert" role="alert" hidden></div>
+  <div id="connectBox">
+    <button id="connect" class="wide go">Connect</button>
+    <button id="connectAll" class="wide link">Can't see it? Show all devices</button>
+  </div>
+  <div id="speed">0.0</div>
+  <div class="unit">mph &middot; target <span id="target">–</span></div>
+  <button id="start" class="wide go" disabled>Start belt</button>
+  <p class="unit">Stand off the belt when you press Start.</p>
+  <div class="row">
+    <button id="down" disabled>− 0.2</button>
+    <button id="up" disabled>+ 0.2</button>
+  </div>
+  <dl>
+    <div><dt>Time</dt><dd id="time">0:00</dd></div>
+    <div><dt>Miles</dt><dd id="dist">0.00</dd></div>
+    <div><dt>Calories</dt><dd id="cal">–</dd></div>
+  </dl>
+  <label>Speed cap
+    <select id="cap"><option value="1.5">1.5 mph</option><option value="2" selected>2.0 mph</option><option value="2.5">2.5 mph</option><option value="3">3.0 mph</option><option value="3.5">3.5 mph</option></select>
+  </label>
+  <details><summary>Connection log</summary><pre id="log"></pre></details>
+</main>
+<footer><div>
+  <button id="stop" disabled>STOP</button>
+  <p>Bluetooth can drop. Keep the power switch or plug within reach.</p>
+</div></footer>
+<script>
+const FTMS = 0x1826, DATA = 0x2ACD, RANGE = 0x2AD4, CONTROL = 0x2AD9, KINGSMITH = 0xFE00;
+const KM_PER_MILE = 1.609344, STEP = 0.2;
+const $ = id => document.getElementById(id);
+const OPS = {0:'request control', 2:'set speed', 7:'start', 8:'stop'};
+const RESULTS = {1:'ok', 2:'not supported', 3:'invalid value', 4:'failed', 5:'control not permitted'};
+let device, control, running = false, target = 0, actual = 0, ready = false, starting = 0;
+let range = {min:0.5, max:6, inc:0.1}; // km/h, replaced by the treadmill's own values
+let queue = [], busy = false, waiting = null;
+
+function log(m) { $('log').textContent += new Date().toLocaleTimeString() + '  ' + m + '\n'; }
+function warn(m) { $('alert').textContent = m || ''; $('alert').hidden = !m; if (m) log('! ' + m); }
+
+// Treadmill Data (0x2ACD). Fields appear only when their flag bit is set.
+function parseData(v) {
+  const f = v.getUint16(0, true), out = {};
+  let fixed = 2 + (f & 1 ? 0 : 2);
+  [[1,2],[2,3],[3,4],[4,4],[7,5],[8,1],[9,1],[10,2],[11,2],[12,4]].forEach(([b,n]) => { if (f >> b & 1) fixed += n; });
+  const paces = (f >> 5 & 1) + (f >> 6 & 1);
+  // Pace is 1 byte in some spec versions and 2 in others, so use the packet length.
+  const paceSize = paces && v.byteLength >= fixed + paces * 2 ? 2 : 1;
+  let i = 2;
+  const has = n => i + n <= v.byteLength;
+  if (!(f & 1) && has(2)) { out.kmh = v.getUint16(i, true) / 100; i += 2; }
+  if (f & 2) i += 2;
+  if (f & 4) { if (has(3)) out.meters = v.getUint16(i, true) + (v.getUint8(i + 2) << 16); i += 3; }
+  if (f & 8) i += 4;
+  if (f & 16) i += 4;
+  i += paces * paceSize;
+  if (f & 128) { if (has(2)) { const c = v.getUint16(i, true); if (c !== 0xFFFF) out.kcal = c; } i += 5; }
+  if (f & 256) i += 1;
+  if (f & 512) i += 1;
+  if (f & 1024 && has(2)) out.seconds = v.getUint16(i, true);
+  return out;
+}
+
+// Convert mph to a km/h value that the treadmill accepts, never above the cap.
+function toKmh(mph, capMph, r) {
+  const top = Math.min(r.max, capMph * KM_PER_MILE);
+  const want = Math.max(r.min, Math.min(top, mph * KM_PER_MILE));
+  const inc = r.inc || 0.1;
+  const steps = Math.floor((want - r.min) / inc + 0.5);
+  let k = r.min + steps * inc;
+  if (k > top + 1e-9) k -= inc;
+  return Math.max(r.min, Math.round(k * 100) / 100);
+}
+
+function onData(e) {
+  const d = parseData(e.target.value);
+  if (d.kmh !== undefined) {
+    $('speed').textContent = (d.kmh / KM_PER_MILE).toFixed(1);
+    actual = d.kmh / KM_PER_MILE;
+    const now = d.kmh > 0;
+    if (now !== running) { running = now; if (!now) target = 0; else warn(''); draw(); }
+  }
+  if (d.meters !== undefined) $('dist').textContent = (d.meters / 1000 / KM_PER_MILE).toFixed(2);
+  if (d.kcal !== undefined) $('cal').textContent = d.kcal;
+  if (d.seconds !== undefined) $('time').textContent = Math.floor(d.seconds / 60) + ':' + String(d.seconds % 60).padStart(2, '0');
+}
+
+function onReply(e) {
+  const v = e.target.value;
+  if (v.byteLength < 3 || v.getUint8(0) !== 0x80) return;
+  const op = v.getUint8(1), res = v.getUint8(2);
+  log('Reply to ' + (OPS[op] || op) + ': ' + (RESULTS[res] || res));
+  if (waiting && waiting.op === op) { waiting.done(res); waiting = null; }
+}
+
+// One command at a time. Stop jumps the queue.
+function send(bytes, urgent) {
+  return new Promise((resolve, reject) => {
+    const job = {bytes, resolve, reject};
+    if (urgent) {
+      queue.forEach(j => j.reject(new Error('Cancelled by Stop')));
+      queue = [job];
+      if (waiting) { waiting.done(0); waiting = null; }
+    } else queue.push(job);
+    pump();
+  });
+}
+async function pump() {
+  if (busy || !queue.length) return;
+  busy = true;
+  const job = queue.shift(), op = job.bytes[0];
+  try {
+    if (!control) throw new Error('Not connected');
+    let timer;
+    const reply = new Promise(r => { waiting = {op, done:r}; timer = setTimeout(() => { waiting = null; r(null); }, 2000); });
+    const data = new Uint8Array(job.bytes);
+    log('Send ' + (OPS[op] || op));
+    await write(data);
+    const res = await reply;
+    clearTimeout(timer);
+    if (res === null) log('No reply to ' + OPS[op]);
+    if (res > 1) throw new Error('Treadmill refused to ' + OPS[op] + ': ' + (RESULTS[res] || res));
+    job.resolve(res);
+  } catch (err) { waiting = null; job.reject(err); }
+  busy = false;
+  pump();
+}
+
+// Some treadmills only accept commands without a receipt.
+async function write(data) {
+  const p = control.properties;
+  if (!p.write) return control.writeValueWithoutResponse(data);
+  try { await control.writeValueWithResponse(data); }
+  catch (e) { if (!p.writeWithoutResponse) throw e; await control.writeValueWithoutResponse(data); }
+}
+
+function speedBytes(mph) {
+  const n = Math.round(toKmh(mph, +$('cap').value, range) * 100);
+  return [2, n & 255, n >> 8];
+}
+// Some treadmills want a reset, or a speed, before they accept Start.
+async function start() {
+  if (starting) return;
+  const mine = starting = Date.now();
+  warn('');
+  const low = Math.round(range.min * 100);
+  const tries = [[[0], [7]], [[1], [0], [7]], [[0], [2, low & 255, low >> 8], [7]]];
+  let problem;
+  for (const commands of tries) {
+    if (starting !== mine || running) break;
+    problem = null;
+    try {
+      for (const c of commands) {
+        if (starting !== mine) throw new Error('Cancelled by Stop');
+        try { await send(c); } catch (e) { if (c[0] === 7 || e.message === 'Cancelled by Stop') throw e; }
+      }
+      break;
+    } catch (e) { problem = e.message; if (problem === 'Cancelled by Stop') break; }
+  }
+  if (starting === mine) {
+    starting = 0;
+    if (problem && !running && problem !== 'Cancelled by Stop') warn(problem);
+  }
+  draw();
+}
+async function stop() {
+  starting = 0; target = 0; draw();
+  try { await send([8, 1], true); warn(''); }
+  catch (e) {
+    log(e.message + '. Trying Stop again');
+    try { await send([0], true); await send([8, 1], true); warn(''); }
+    catch (e2) { warn('Stop may not have worked. Step off and switch the treadmill off at the power.'); }
+  }
+}
+async function change(by) {
+  const old = target;
+  const kmh = toKmh((target || actual) + by, +$('cap').value, range);
+  target = kmh / KM_PER_MILE; draw();
+  try { await send(speedBytes(target)); }
+  catch (e) { if (e.message !== 'Cancelled by Stop') { target = old; warn(e.message); draw(); } }
+}
+function draw() {
+  $('start').disabled = !ready || running;
+  $('up').disabled = $('down').disabled = !ready || !running;
+  $('stop').disabled = !ready;
+  $('target').textContent = running && target ? target.toFixed(1) : '–';
+  $('connectBox').hidden = ready;
+}
+function lost() {
+  const wasMoving = running;
+  control = null; ready = false; running = false; target = 0; actual = 0; starting = 0;
+  queue.forEach(j => j.reject(new Error('Not connected'))); queue = [];
+  if (waiting) { waiting.done(null); waiting = null; }
+  $('status').textContent = 'Not connected'; $('speed').textContent = '–'; draw();
+  if (wasMoving) warn('Connection lost. The belt may still be moving. Step off and switch it off at the power, or reconnect.');
+  else log('Disconnected');
+}
+
+async function connect(all) {
+  warn('');
+  if (!navigator.bluetooth) return warn('This browser can\'t use Bluetooth. Open this page in Bluefy on iPhone, or Chrome on a laptop or Android.');
+  try {
+    const optionalServices = [FTMS, KINGSMITH, 0xFFF0, 0x180A];
+    device = await navigator.bluetooth.requestDevice(all ? {acceptAllDevices:true, optionalServices}
+      : {filters:[{services:[FTMS]}, {services:[KINGSMITH]}, {namePrefix:'Treadmill'}], optionalServices});
+    $('status').textContent = 'Connecting…';
+    device.removeEventListener('gattserverdisconnected', lost);
+    device.addEventListener('gattserverdisconnected', lost);
+    const server = await device.gatt.connect();
+    log('Connected to ' + (device.name || 'unnamed device'));
+    let service;
+    try { service = await server.getPrimaryService(FTMS); }
+    catch (e) {
+      let found = [];
+      try { found = (await server.getPrimaryServices()).map(s => s.uuid); } catch (_) {}
+      log('Services found: ' + (found.join(', ') || 'none of the known ones'));
+      device.gatt.disconnect();
+      const ks = found.some(u => u.startsWith('0000fe00'));
+      return warn(ks ? 'This treadmill uses the KingSmith protocol (FE00), which this version doesn\'t support yet.'
+        : 'Connected, but this device has no Fitness Machine service. Open the connection log below and copy it.');
+    }
+    try {
+      const r = await (await service.getCharacteristic(RANGE)).readValue();
+      const got = {min:r.getUint16(0,true)/100, max:r.getUint16(2,true)/100, inc:r.getUint16(4,true)/100};
+      if (got.max > got.min) { range = {min:Math.max(got.min, 0.1), max:got.max, inc:got.inc || 0.1}; }
+      log('Speed range ' + range.min + '–' + range.max + ' km/h, step ' + range.inc);
+    } catch (e) { log('No speed range, using ' + range.min + '–' + range.max + ' km/h'); }
+    const c = await service.getCharacteristic(CONTROL);
+    c.addEventListener('characteristicvaluechanged', onReply);
+    await c.startNotifications();
+    control = c; ready = true;
+    try {
+      const d = await service.getCharacteristic(DATA);
+      d.addEventListener('characteristicvaluechanged', onData);
+      await d.startNotifications();
+    } catch (e) { log('No live data: ' + e.message); }
+    $('status').textContent = 'Connected to ' + (device.name || 'treadmill');
+    draw();
+  } catch (e) {
+    $('status').textContent = 'Not connected';
+    if (e.name === 'NotFoundError') log('No device chosen'); else warn('Couldn\'t connect: ' + e.message);
+  }
+}
+$('connect').onclick = () => connect(false);
+$('connectAll').onclick = () => connect(true);
+$('start').onclick = start;
+$('stop').onclick = stop;
+$('up').onclick = () => change(STEP);
+$('down').onclick = () => change(-STEP);
+$('cap').onchange = () => { if (running && (target || actual) > +$('cap').value) change(0); };
+draw();
+</script>
+</body>
+</html>

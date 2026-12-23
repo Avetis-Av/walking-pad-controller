@@ -1,17 +1,54 @@
 # Walking Pad
 
-A small iPhone app that starts, stops and changes the speed of a Bluetooth walking pad.
+A free, simple remote for Bluetooth walking pads and treadmills. Start, stop and change speed from your phone. No account, no ads, no subscription.
 
-It uses the standard Fitness Machine Service (FTMS, service 1826). Speed changes in 0.2 mph steps and never goes above 4 mph.
+Made for a no-name auction treadmill that came without its remote.
 
-## Install or renew
+## Use it
 
-1. Open `WalkingPad.xcodeproj` in Xcode.
-2. Under Signing & Capabilities, choose your team.
+### Any phone or laptop, nothing to install
+
+Open **https://avetis-av.github.io/walking-pad-controller/** and press Connect.
+
+- **Android, Mac, Windows:** use Chrome or Edge.
+- **iPhone:** use [Bluefy](https://apps.apple.com/app/bluefy-web-ble-browser/id1492822055), because Safari can't use Bluetooth.
+
+### iPhone app, without Xcode
+
+1. Download `WalkingPad.ipa` from [Releases](https://github.com/Avetis-Av/walking-pad-controller/releases/latest).
+2. Install it with a sideloading tool such as [AltStore](https://altstore.io) or [Sideloadly](https://sideloadly.io), using your own Apple ID.
+
+The file is unsigned, so it can't be installed by opening it on the phone.
+
+### iPhone app, with Xcode on a Mac
+
+1. Download this repo and open `WalkingPad.xcodeproj`.
+2. Under Signing & Capabilities, choose your team and change the bundle identifier to something of your own, such as `com.yourname.walkingpad`.
 3. Plug in the iPhone, choose it at the top of the window and press Run.
 
-With a free Apple ID the app stops opening after 7 days. Repeat step 3 to renew it.
+With a free Apple ID, an installed app stops opening after 7 days. Install it again to renew it.
+
+## Will it work with my treadmill?
+
+It should if the treadmill supports the standard Bluetooth Fitness Machine Service (FTMS, service `1826`). Many walking pads do.
+
+| Treadmill | iPhone app | Web version |
+| --- | --- | --- |
+| Unbranded 2-in-1, shows up as "Treadmill Linker" | Works | Not tested yet |
+
+Older KingSmith WalkingPads use their own protocol (`FE00`) and aren't supported.
+
+If yours doesn't work, open an issue with the text from **Details** in the app, or **Connection log** in the web version.
 
 ## Safety
 
-Bluetooth can drop while the belt is moving. Keep the power switch or plug within reach. On this treadmill, fold the handlebar down, because it shows E07 with the bar up and no safety key.
+- Stand off the belt the first time, and check that Stop works before you step on.
+- Bluetooth can drop while the belt is moving. Keep the power switch or plug within reach. The Stop button is not an emergency stop.
+- The app never asks for more than 4 mph. The web version has a cap you can set, up to 3.5 mph.
+- Don't use it to get around a safety key.
+
+This is an independent project, not made or approved by any treadmill maker. Use it at your own risk.
+
+## License
+
+[MIT](LICENSE)
