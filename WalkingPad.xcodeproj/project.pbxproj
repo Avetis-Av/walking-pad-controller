@@ -1,0 +1,26 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {};
+	objectVersion = 56;
+	objects = {
+		A1B2C3D4E5F6000000000007 = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F6000000000005;};
+		A1B2C3D4E5F6000000000005 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WalkingPadApp.swift; sourceTree = "<group>";};
+		A1B2C3D4E5F6000000000006 = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = WalkingPad.app; sourceTree = BUILT_PRODUCTS_DIR;};
+		A1B2C3D4E5F6000000000002 = {isa = PBXGroup; children = (A1B2C3D4E5F6000000000003, A1B2C3D4E5F6000000000004); sourceTree = "<group>";};
+		A1B2C3D4E5F6000000000003 = {isa = PBXGroup; children = (A1B2C3D4E5F6000000000005); path = WalkingPad; sourceTree = "<group>";};
+		A1B2C3D4E5F6000000000004 = {isa = PBXGroup; children = (A1B2C3D4E5F6000000000006); name = Products; sourceTree = "<group>";};
+		A1B2C3D4E5F6000000000009 = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (A1B2C3D4E5F6000000000007); runOnlyForDeploymentPostprocessing = 0;};
+		A1B2C3D4E5F600000000000A = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0;};
+		A1B2C3D4E5F600000000000B = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0;};
+		A1B2C3D4E5F6000000000008 = {isa = PBXNativeTarget; buildConfigurationList = A1B2C3D4E5F600000000000D; buildPhases = (A1B2C3D4E5F6000000000009, A1B2C3D4E5F600000000000A, A1B2C3D4E5F600000000000B); buildRules = (); dependencies = (); name = WalkingPad; productName = WalkingPad; productReference = A1B2C3D4E5F6000000000006; productType = "com.apple.product-type.application";};
+		A1B2C3D4E5F6000000000001 = {isa = PBXProject; attributes = {BuildIndependentTargetsInParallel = 1; LastUpgradeCheck = 1600;}; buildConfigurationList = A1B2C3D4E5F600000000000C; compatibilityVersion = "Xcode 14.0"; developmentRegion = en; hasScannedForEncodings = 0; knownRegions = (en, Base); mainGroup = A1B2C3D4E5F6000000000002; productRefGroup = A1B2C3D4E5F6000000000004; projectDirPath = ""; projectRoot = ""; targets = (A1B2C3D4E5F6000000000008);};
+		A1B2C3D4E5F600000000000E = {isa = XCBuildConfiguration; buildSettings = {SDKROOT = iphoneos; IPHONEOS_DEPLOYMENT_TARGET = 16.0; ONLY_ACTIVE_ARCH = YES; ENABLE_TESTABILITY = YES; SWIFT_OPTIMIZATION_LEVEL = "-Onone"; DEBUG_INFORMATION_FORMAT = dwarf;}; name = Debug;};
+		A1B2C3D4E5F600000000000F = {isa = XCBuildConfiguration; buildSettings = {SDKROOT = iphoneos; IPHONEOS_DEPLOYMENT_TARGET = 16.0; SWIFT_COMPILATION_MODE = wholemodule;}; name = Release;};
+		A1B2C3D4E5F6000000000010 = {isa = XCBuildConfiguration; buildSettings = {CODE_SIGN_STYLE = Automatic; PRODUCT_BUNDLE_IDENTIFIER = "com.avetisav.walkingpad"; PRODUCT_NAME = "$(TARGET_NAME)"; GENERATE_INFOPLIST_FILE = YES; INFOPLIST_KEY_CFBundleDisplayName = "Walking Pad"; INFOPLIST_KEY_NSBluetoothAlwaysUsageDescription = "Connects to your treadmill to start, stop and change speed."; INFOPLIST_KEY_UILaunchScreen_Generation = YES; INFOPLIST_KEY_UISupportedInterfaceOrientations = UIInterfaceOrientationPortrait; MARKETING_VERSION = 1.0; CURRENT_PROJECT_VERSION = 1; SWIFT_VERSION = 5.0; TARGETED_DEVICE_FAMILY = 1; LD_RUNPATH_SEARCH_PATHS = ("$(inherited)", "@executable_path/Frameworks");}; name = Debug;};
+		A1B2C3D4E5F6000000000011 = {isa = XCBuildConfiguration; buildSettings = {CODE_SIGN_STYLE = Automatic; PRODUCT_BUNDLE_IDENTIFIER = "com.avetisav.walkingpad"; PRODUCT_NAME = "$(TARGET_NAME)"; GENERATE_INFOPLIST_FILE = YES; INFOPLIST_KEY_CFBundleDisplayName = "Walking Pad"; INFOPLIST_KEY_NSBluetoothAlwaysUsageDescription = "Connects to your treadmill to start, stop and change speed."; INFOPLIST_KEY_UILaunchScreen_Generation = YES; INFOPLIST_KEY_UISupportedInterfaceOrientations = UIInterfaceOrientationPortrait; MARKETING_VERSION = 1.0; CURRENT_PROJECT_VERSION = 1; SWIFT_VERSION = 5.0; TARGETED_DEVICE_FAMILY = 1; LD_RUNPATH_SEARCH_PATHS = ("$(inherited)", "@executable_path/Frameworks");}; name = Release;};
+		A1B2C3D4E5F600000000000C = {isa = XCConfigurationList; buildConfigurations = (A1B2C3D4E5F600000000000E, A1B2C3D4E5F600000000000F); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release;};
+		A1B2C3D4E5F600000000000D = {isa = XCConfigurationList; buildConfigurations = (A1B2C3D4E5F6000000000010, A1B2C3D4E5F6000000000011); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release;};
+	};
+	rootObject = A1B2C3D4E5F6000000000001;
+}
